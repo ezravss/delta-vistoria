@@ -391,8 +391,8 @@ if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catc
    Imóveis / Contrato <nº> - <endereço> / Vistoria <Entrada|Saída> - <data> /
    Configure as duas linhas abaixo (mesma senha do Apps Script).
    Se DRIVE_URL ficar vazio, o app funciona como antes, sem enviar nada. */
-const DRIVE_URL="";   // URL do Apps Script, termina em /exec
-const DRIVE_TOKEN=""; // mesma senha do Apps Script
+const DRIVE_URL="https://script.google.com/macros/s/AKfycbxCid6Y7GM-RZ3py5D-z7wNMqMOTG4F7WkXnr6g3LKZSL8yoW4-feEqJeOqca7OLl6yoA/exec";   // URL do Apps Script, termina em /exec
+const DRIVE_TOKEN="porco-mamute-javali-mosca-0012-!!"; // mesma senha do Apps Script
 let fdbp=null;
 function fdb(){if(fdbp)return fdbp;fdbp=new Promise((res,rej)=>{try{const r=indexedDB.open("fila-drive",1);r.onupgradeneeded=()=>r.result.createObjectStore("fila",{keyPath:"id",autoIncrement:true});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}catch(e){rej(e)}});return fdbp}
 const freq=r=>new Promise((ok,er)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>er(r.error)});
