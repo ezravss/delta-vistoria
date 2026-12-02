@@ -114,7 +114,7 @@ input:focus,select:focus,textarea:focus,button:focus-visible,.addph:focus-within
 <div class="bar"><div class="in">
   <button class="btn ghost" id="btnNew" type="button">Nova vistoria</button>
   <button class="btn primary" id="btnPdf" type="button">Gerar laudo em PDF</button>
-</div><p class="msg" id="msg" role="status"></p></div>
+</div><p class="msg" id="msg" role="status"></p><p class="msg" id="driveSt" role="status"></p></div>
 
 <div class="dlg" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgT"><div class="box">
   <h4 id="dlgT">Começar uma nova vistoria?</h4>
@@ -364,6 +364,7 @@ async function makePdf(){
  try{blob=buildPdf().output("blob");nm=pdfName();lastPdf=blob}
  catch(e){msg("Não consegui gerar o PDF. Tente de novo.",true);btn.disabled=false;return}
  btn.disabled=false;
+ enviarAoDrive(blob,nm).catch(()=>driveMsg("Não consegui guardar os arquivos para o Drive. Verifique o espaço livre.",true));
  const file=new File([blob],nm,{type:"application/pdf"});
  if(navigator.canShare&&navigator.canShare({files:[file]})){
   try{await navigator.share({files:[file],title:nm});offerDownload(nm);return}
@@ -383,6 +384,76 @@ if("serviceWorker" in navigator&&location.protocol.startsWith("http")){
  navigator.serviceWorker.register("sw.js").then(()=>navigator.serviceWorker.ready).then(()=>{const s=$("offState");s.textContent="✓ Funciona offline";s.className="on"}).catch(()=>{});
 }
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+
+/* ---------- envio ao Google Drive (fila offline) ----------
+   Ao gerar o PDF, o laudo e as fotos entram numa fila guardada no celular.
+   Quando houver internet, são enviados para:
+   Imóveis / Contrato <nº> - <endereço> / Vistoria <Entrada|Saída> - <data> /
+   Configure as duas linhas abaixo (mesma senha do Apps Script).
+   Se DRIVE_URL ficar vazio, o app funciona como antes, sem enviar nada. */
+const DRIVE_URL="";   // URL do Apps Script, termina em /exec
+const DRIVE_TOKEN=""; // mesma senha do Apps Script
+let fdbp=null;
+function fdb(){if(fdbp)return fdbp;fdbp=new Promise((res,rej)=>{try{const r=indexedDB.open("fila-drive",1);r.onupgradeneeded=()=>r.result.createObjectStore("fila",{keyPath:"id",autoIncrement:true});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}catch(e){rej(e)}});return fdbp}
+const freq=r=>new Promise((ok,er)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>er(r.error)});
+const fila=async m=>(await fdb()).transaction("fila",m).objectStore("fila");
+function driveMsg(t,err){const m=$("driveSt");m.textContent=t;m.className="msg"+(err?" err":"")}
+function nomeLimpo(s){return String(s||"").replace(/[\\/:*?"<>|]+/g,"-").replace(/\s+/g," ").trim()}
+function blobToDataUrl(b){return new Promise((ok,er)=>{const f=new FileReader();f.onload=()=>ok(f.result);f.onerror=()=>er(f.error);f.readAsDataURL(b)})}
+async function enviarAoDrive(pdfBlob,pdfNome){
+ if(!DRIVE_URL)return;
+ const h=S.head;
+ const imovel=nomeLimpo((h.contrato?"Contrato "+h.contrato:"Sem contrato")+(h.end?" - "+h.end:""));
+ const subpasta=nomeLimpo("Vistoria "+h.tipoV+" - "+(h.data||today()));
+ const add=async item=>{await freq((await fila("readwrite")).add(Object.assign({imovel,subpasta},item)))};
+ // o PDF sempre vai (se gerar de novo, substitui a versão antiga no Drive)
+ await add({nome:pdfNome,mime:"application/pdf",dados:await blobToDataUrl(pdfBlob)});
+ // cada foto vai uma vez só
+ let novas=0;
+ for(let i=0;i<S.items.length;i++){
+  const rot=nomeLimpo(ITEMS[i].label).replace(/ /g,"_");
+  for(const p of S.items[i].photos){
+   if(p.dr)continue;
+   await add({nome:String(i+1).padStart(2,"0")+"_"+rot+"_foto"+p.id+".jpg",mime:"image/jpeg",dados:p.src});
+   p.dr=1;novas++;
+  }
+ }
+ if(novas)save();
+ await statusDrive();
+ sincronizarDrive();
+}
+async function statusDrive(){
+ if(!DRIVE_URL)return 0;
+ const n=await freq((await fila("readonly")).count());
+ if(n)driveMsg("☁ "+n+" arquivo(s) aguardando internet para ir ao Drive.");
+ return n;
+}
+let enviando=false;
+async function sincronizarDrive(){
+ if(!DRIVE_URL||enviando||!navigator.onLine)return;
+ enviando=true;
+ try{
+  const itens=await freq((await fila("readonly")).getAll());
+  if(!itens.length)return;
+  let feitos=0;
+  for(const it of itens){
+   driveMsg("☁ Enviando ao Drive... "+(feitos+1)+"/"+itens.length);
+   const r=await fetch(DRIVE_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},
+    body:JSON.stringify({token:DRIVE_TOKEN,imovel:it.imovel,subpasta:it.subpasta,arquivos:[{nome:it.nome,mime:it.mime,base64:it.dados.slice(it.dados.indexOf(",")+1)}]})});
+   const res=await r.json();
+   if(!res.ok)throw new Error(res.erro||"erro no Drive");
+   await freq((await fila("readwrite")).delete(it.id)); // só sai da fila depois de confirmado
+   feitos++;
+  }
+  driveMsg("✓ Vistoria salva no Google Drive.");
+ }catch(e){
+  const n=await statusDrive().catch(()=>0);
+  if(n&&/token/i.test(String(e)))driveMsg("Envio ao Drive recusado: confira a senha (DRIVE_TOKEN).",true);
+ }finally{enviando=false}
+}
+addEventListener("online",sincronizarDrive);
+setInterval(sincronizarDrive,60000); // tenta de novo a cada minuto (sinal fraco engana o celular)
+statusDrive().then(sincronizarDrive).catch(()=>{});
 
 /* ---------- início ---------- */
 $("logoImg").src=LOGO;
