@@ -381,7 +381,7 @@ $("btnInst").onclick=async()=>{if(!installEv)return;installEv.prompt();try{await
 const standalone=matchMedia("(display-mode: standalone)").matches||navigator.standalone;
 if(/iphone|ipad|ipod/i.test(navigator.userAgent)&&!standalone)$("iosTip").style.display="block";
 if("serviceWorker" in navigator&&location.protocol.startsWith("http")){
- navigator.serviceWorker.register("sw.js").then(()=>navigator.serviceWorker.ready).then(()=>{const s=$("offState");s.textContent="✓ Funciona offline";s.className="on"}).catch(()=>{});
+ navigator.serviceWorker.register("sw.js").then(()=>navigator.serviceWorker.ready).then(()=>{const s=$("offState");s.textContent="✓ Funciona offline · v3";s.className="on"}).catch(()=>{});
 }
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
 
@@ -448,7 +448,12 @@ async function sincronizarDrive(){
   driveMsg("✓ Vistoria salva no Google Drive.");
  }catch(e){
   const n=await statusDrive().catch(()=>0);
-  if(n&&/token/i.test(String(e)))driveMsg("Envio ao Drive recusado: confira a senha (DRIVE_TOKEN).",true);
+  const t=String(e&&e.message||e);
+  if(!n){}
+  else if(/token/i.test(t))driveMsg("Envio ao Drive recusado: a senha do app é diferente da do Apps Script.",true);
+  else if(e instanceof SyntaxError)driveMsg("O Apps Script não respondeu como esperado. Confira se a implantação está com acesso “Qualquer pessoa”. ("+n+" arquivo(s) guardados)",true);
+  else if(/failed to fetch|load failed|network/i.test(t))driveMsg("☁ "+n+" arquivo(s) aguardando internet para ir ao Drive.");
+  else driveMsg("Erro no Drive: "+t.slice(0,140)+" ("+n+" arquivo(s) guardados, tento de novo em 1 min)",true);
  }finally{enviando=false}
 }
 addEventListener("online",sincronizarDrive);
